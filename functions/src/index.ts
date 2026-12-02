@@ -3551,9 +3551,12 @@ export async function sendSelfTestEmailHandler(request: CallableRequest<unknown>
   const settings = await readSmtpSettings()
   const transporter = await createTransport(settings, await readSmtpPassword())
   try {
-    // ⚠️ 收件人只可能是這一行的 `user.email`——它來自 authorize() 解析
-    // request.auth.token.email 之後、比對 users/{email} 白名單得到的結果，
-    // 不是 request.data 裡的任何欄位。這個函式從頭到尾沒有讀過
+    // ⚠️ 收件人只可能是下面的 `to`——它來自 authorize() 解析
+    // request.auth.token.email 之後、比對 users/{email} 白名單得到的結果
+    // （管理員在該文件上指定的 testEmail，沒設或格式不合法就退回
+    // user.email，見 resolveSelfTestEmail()），不是 request.data 裡的任何
+    // 欄位。testEmail 只有管理員能寫入（firestore.rules 的 users 規則），
+    // 一般成員無法把信導向任意信箱。這個函式從頭到尾沒有讀過
     // request.data 的任何內容（上面的函式簽名故意寫成
     // `CallableRequest<unknown>`，不是某種帶 to/recipient/email 欄位的
     // 型別），所以就算呼叫端在 request.data 塞了
@@ -3561,12 +3564,13 @@ export async function sendSelfTestEmailHandler(request: CallableRequest<unknown>
     // `{ email: ... }` 或任何其他欄位，這些值在結構上完全沒有機會流進
     // sendMail() 的 mail options——不是「檢查過後拒絕」，而是這段程式碼
     // 從未讀取過那個值。
+    const to = resolveSelfTestEmail(user.email, user.testEmail)
     await transporter.sendMail({
-      to: user.email,
+      to,
       from: `"創見資訊 新聞中心" <${settings.fromEmail}>`,
       replyTo: settings.replyTo,
       subject: SELF_TEST_EMAIL_SUBJECT,
-      text: buildSelfTestEmailText(user.email, new Date(nowMs)),
+      text: buildSelfTestEmailText(to, new Date(nowMs)),
     })
   } catch (err) {
     // round 29 提交前審查修正：這裡不能再用 describeSmtpError()——那支

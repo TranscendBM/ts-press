@@ -3,6 +3,7 @@ import { httpsCallable } from 'firebase/functions'
 import { Mail } from 'lucide-react'
 import { functions } from '../lib/firebase'
 import { useAuth } from '../lib/AuthContext'
+import { resolveSelfTestEmail } from '../../shared/policy'
 import { maskEmailForDisplay } from '../../shared/selfTestEmail'
 import { MAINTENANCE_PAUSED_MESSAGE } from '../../shared/maintenance'
 
@@ -79,6 +80,9 @@ export default function SelfTestEmailButton() {
 
   if (!appUser?.email) return null
 
+  // 與後端相同的規則：管理員指定了公司信箱就寄那裡，否則寄登入信箱
+  const target = resolveSelfTestEmail(appUser.email, appUser.testEmail)
+
   async function send() {
     setSending(true)
     setResult(null)
@@ -98,11 +102,11 @@ export default function SelfTestEmailButton() {
         onClick={send}
         disabled={sending}
         className="flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-xs text-slate-500 transition hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-        title={`寄一封測試信到 ${maskEmailForDisplay(appUser.email)}，確認這個帳號能收到系統寄出的信`}
+        title={`寄一封測試信到 ${maskEmailForDisplay(target)}，確認能收到系統寄出的信`}
       >
         <Mail className="size-3.5 shrink-0" />
         <span className="truncate">
-          {sending ? '寄送中…' : `寄測試信給自己（${maskEmailForDisplay(appUser.email)}）`}
+          {sending ? '寄送中…' : `寄測試信給自己（${maskEmailForDisplay(target)}）`}
         </span>
       </button>
       {result && (

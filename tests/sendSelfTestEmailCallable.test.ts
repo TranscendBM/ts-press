@@ -262,6 +262,38 @@ describe('sendSelfTestEmailHandler（真實 Firestore emulator，SMTP／Secret M
     expect(mailOptions.to).not.toBe('attacker@evil.com')
   })
 
+  it('管理員指定了 testEmail（公司信箱）→ 信寄到那裡，不是登入用的 Gmail；信件內文的收件信箱也是它', async () => {
+    const { email, uid } = await makeActiveUser('specialist')
+    await db.collection('users').doc(email).update({ testEmail: 'company-box@transcend-info.com' })
+    const result = await sendSelfTestEmailHandler(buildRequest(uid, email))
+    expect(result).toEqual({ ok: true })
+    expect(sendMailMock).toHaveBeenCalledTimes(1)
+    const mail = sendMailMock.mock.calls[0][0] as { to: string; text: string }
+    expect(mail.to).toBe('company-box@transcend-info.com')
+    expect(mail.to).not.toBe(email)
+    expect(mail.text).toContain('company-box@transcend-info.com')
+    expect(mail.text).not.toContain(email)
+  })
+
+  it('testEmail 存在時，request.data 塞惡意的 to 仍然無效——收件人只會是管理員設定的 testEmail', async () => {
+    const { email, uid } = await makeActiveUser('specialist')
+    await db.collection('users').doc(email).update({ testEmail: 'company-box2@transcend-info.com' })
+    await sendSelfTestEmailHandler(
+      buildRequest(uid, email, { to: 'attacker@evil.com', testEmail: 'attacker@evil.com' }),
+    )
+    expect(sendMailMock).toHaveBeenCalledTimes(1)
+    expect((sendMailMock.mock.calls[0][0] as { to: string }).to).toBe('company-box2@transcend-info.com')
+  })
+
+  it('testEmail 格式不合法（髒資料）→ 退回登入信箱，不會因此寄不出去，也不會寄到髒值', async () => {
+    const { email, uid } = await makeActiveUser('specialist')
+    await db.collection('users').doc(email).update({ testEmail: 'not-an-email' })
+    const result = await sendSelfTestEmailHandler(buildRequest(uid, email))
+    expect(result).toEqual({ ok: true })
+    expect(sendMailMock).toHaveBeenCalledTimes(1)
+    expect((sendMailMock.mock.calls[0][0] as { to: string }).to).toBe(email)
+  })
+
   it('維護模式開啟（campaignOperationsPaused:true）→ failed-precondition + MAINTENANCE_PAUSED_MESSAGE，冷卻從未被佔用，三個 mock 都是 0', async () => {
     const { email, uid } = await makeActiveUser('specialist')
     await db.doc(MAINTENANCE_DOC_PATH).set({ [MAINTENANCE_PAUSED_FIELD]: true })
