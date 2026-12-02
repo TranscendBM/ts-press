@@ -2,7 +2,14 @@ import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore'
 import { getStorage } from 'firebase-admin/storage'
-import { onCall, onRequest, HttpsError, type CallableRequest } from 'firebase-functions/v2/https'
+import {
+  onCall,
+  onRequest,
+  HttpsError,
+  type CallableRequest,
+  type Request,
+} from 'firebase-functions/v2/https'
+import type { Response } from 'express'
 import { onDocumentWritten } from 'firebase-functions/v2/firestore'
 import { defineSecret } from 'firebase-functions/params'
 import { setGlobalOptions } from 'firebase-functions/v2'
@@ -4019,38 +4026,40 @@ function keyMatches(given: string, expected: string): boolean {
   return timingSafeEqual(a, b)
 }
 
+export async function pressInProgressHandler(req: Request, res: Response) {
+  if (req.method !== 'GET') return void res.status(405).send('method not allowed')
+  const expected = PRESS_API_KEY.value()
+  const given = req.get('x-api-key') ?? ''
+  if (!expected || !given || !keyMatches(given, expected)) {
+    return void res.status(401).send('unauthorized')
+  }
+  try {
+    const snap = await db.collection('pressReleases').where('status', '==', 'draft').get()
+    const items = snap.docs
+      .map((d) => {
+        const x = d.data()
+        if (x.archived === true) return null
+        const upd = x.updatedAt as Timestamp | undefined
+        return {
+          id: d.id,
+          title: String(x.title ?? ''),
+          category: String(x.category ?? ''),
+          scheduledDate: typeof x.scheduledDate === 'string' ? x.scheduledDate : '',
+          ownerEmail: typeof x.ownerEmail === 'string' ? x.ownerEmail : '',
+          ownerName: typeof x.ownerName === 'string' ? x.ownerName : '',
+          updatedAt: upd?.toDate ? upd.toDate().toISOString() : '',
+        }
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null)
+    res.set('Cache-Control', 'private, no-store')
+    return void res.status(200).json({ items })
+  } catch (e) {
+    logger.error('pressInProgress 讀取失敗', { error: e instanceof Error ? e.message : String(e) })
+    return void res.status(500).send('internal error')
+  }
+}
+
 export const pressInProgress = onRequest(
   { secrets: [PRESS_API_KEY], timeoutSeconds: 30, memory: '256MiB' },
-  async (req, res) => {
-    if (req.method !== 'GET') return void res.status(405).send('method not allowed')
-    const expected = PRESS_API_KEY.value()
-    const given = req.get('x-api-key') ?? ''
-    if (!expected || !given || !keyMatches(given, expected)) {
-      return void res.status(401).send('unauthorized')
-    }
-    try {
-      const snap = await db.collection('pressReleases').where('status', '==', 'draft').get()
-      const items = snap.docs
-        .map((d) => {
-          const x = d.data()
-          if (x.archived === true) return null
-          const upd = x.updatedAt as Timestamp | undefined
-          return {
-            id: d.id,
-            title: String(x.title ?? ''),
-            category: String(x.category ?? ''),
-            scheduledDate: typeof x.scheduledDate === 'string' ? x.scheduledDate : '',
-            ownerEmail: typeof x.ownerEmail === 'string' ? x.ownerEmail : '',
-            ownerName: typeof x.ownerName === 'string' ? x.ownerName : '',
-            updatedAt: upd?.toDate ? upd.toDate().toISOString() : '',
-          }
-        })
-        .filter((v): v is NonNullable<typeof v> => v !== null)
-      res.set('Cache-Control', 'private, no-store')
-      return void res.status(200).json({ items })
-    } catch (e) {
-      logger.error('pressInProgress 讀取失敗', { error: e instanceof Error ? e.message : String(e) })
-      return void res.status(500).send('internal error')
-    }
-  }
+  pressInProgressHandler,
 )
