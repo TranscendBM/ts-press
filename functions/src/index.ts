@@ -2,7 +2,14 @@ import { initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore'
 import { getStorage } from 'firebase-admin/storage'
-import { onCall, HttpsError, type CallableRequest } from 'firebase-functions/v2/https'
+import {
+  onCall,
+  onRequest,
+  HttpsError,
+  type CallableRequest,
+  type Request,
+} from 'firebase-functions/v2/https'
+import type { Response } from 'express'
 import { onDocumentWritten } from 'firebase-functions/v2/firestore'
 import { defineSecret } from 'firebase-functions/params'
 import { setGlobalOptions } from 'firebase-functions/v2'
@@ -11,7 +18,7 @@ import * as logger from 'firebase-functions/logger'
 import { SecretManagerServiceClient } from '@google-cloud/secret-manager'
 import nodemailer from 'nodemailer'
 import * as tls from 'node:tls'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, timingSafeEqual, createHash } from 'node:crypto'
 import { SECTIGO_INTERMEDIATE_CA } from './smtpCa'
 import {
   renderEmailHtml,
@@ -4001,3 +4008,58 @@ export const refreshMyClaims = onCall(async (request) => {
   await applyClaim(user.email, true, normalizeRole(user.role))
   return { ok: true, role: user.role ?? null }
 })
+
+/**
+ * 給 team-scheduler(設計需求排程工具)讀「進行中新聞稿」的唯讀介面。
+ *
+ * 只回傳標題、類別、計畫發送日、負責人、更新時間——不含收件人、信件內容、附件。
+ * 以共用金鑰(Secret Manager 的 PRESS_API_KEY)驗證；不是瀏覽器端直接呼叫的，
+ * 由 team-scheduler 的 Cloud Function 帶金鑰來取，所以不開 CORS。
+ * 進行中 = 沒封存且尚未發送(status !== 'sent')。完全不寫入任何資料。
+ */
+const PRESS_API_KEY = defineSecret('PRESS_API_KEY')
+
+function keyMatches(given: string, expected: string): boolean {
+  // 先雜湊成等長再比，避免長度差異與時間差洩漏資訊
+  const a = createHash('sha256').update(given).digest()
+  const b = createHash('sha256').update(expected).digest()
+  return timingSafeEqual(a, b)
+}
+
+export async function pressInProgressHandler(req: Request, res: Response) {
+  if (req.method !== 'GET') return void res.status(405).send('method not allowed')
+  const expected = PRESS_API_KEY.value()
+  const given = req.get('x-api-key') ?? ''
+  if (!expected || !given || !keyMatches(given, expected)) {
+    return void res.status(401).send('unauthorized')
+  }
+  try {
+    const snap = await db.collection('pressReleases').where('status', '==', 'draft').get()
+    const items = snap.docs
+      .map((d) => {
+        const x = d.data()
+        if (x.archived === true) return null
+        const upd = x.updatedAt as Timestamp | undefined
+        return {
+          id: d.id,
+          title: String(x.title ?? ''),
+          category: String(x.category ?? ''),
+          scheduledDate: typeof x.scheduledDate === 'string' ? x.scheduledDate : '',
+          ownerEmail: typeof x.ownerEmail === 'string' ? x.ownerEmail : '',
+          ownerName: typeof x.ownerName === 'string' ? x.ownerName : '',
+          updatedAt: upd?.toDate ? upd.toDate().toISOString() : '',
+        }
+      })
+      .filter((v): v is NonNullable<typeof v> => v !== null)
+    res.set('Cache-Control', 'private, no-store')
+    return void res.status(200).json({ items })
+  } catch (e) {
+    logger.error('pressInProgress 讀取失敗', { error: e instanceof Error ? e.message : String(e) })
+    return void res.status(500).send('internal error')
+  }
+}
+
+export const pressInProgress = onRequest(
+  { secrets: [PRESS_API_KEY], timeoutSeconds: 30, memory: '256MiB' },
+  pressInProgressHandler,
+)
