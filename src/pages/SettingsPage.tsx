@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   onSnapshot,
   serverTimestamp,
@@ -21,9 +22,74 @@ import { ROLES, ROLE_LABELS, normalizeRole, type Role } from '../constants'
 import { hasPermission, validateUserDoc } from '../../shared/permissions'
 import type { AppUser } from '../types'
 
-/** 名單頁只是顯示用，真正的判斷在 Cloud Functions。 */
-function canSendReal(role: string | undefined) {
-  return hasPermission(role, 'sendReal')
+/**
+ * 狀態開關：啟用中／已停用。做成明確的開關而不是一小段文字，
+ * 避免只是滑過、點到就停用了帳號。
+ */
+function StatusSwitch({
+  user,
+  locked,
+  onToggle,
+}: {
+  user: AppUser
+  locked: boolean
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={user.active}
+      aria-label={`${user.displayName} 的帳號狀態`}
+      onClick={onToggle}
+      disabled={locked}
+      title={locked ? '不能停用自己的帳號' : user.active ? '點一下停用帳號' : '點一下啟用帳號'}
+      className="inline-flex items-center gap-2 text-xs text-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <span
+        className={`relative h-5 w-9 rounded-full transition ${user.active ? 'bg-emerald-500' : 'bg-slate-300'}`}
+      >
+        <span
+          className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${user.active ? 'left-[18px]' : 'left-0.5'}`}
+        />
+      </span>
+      {user.active ? '啟用中' : '已停用'}
+    </button>
+  )
+}
+
+/**
+ * 每位使用者的「測試信收件信箱」。失焦時儲存；留空代表清除、改寄登入信箱。
+ * key 綁著已儲存的值，存檔後（或存檔失敗被還原時）輸入框會跟著重設。
+ */
+function TestEmailInput({ user }: { user: AppUser }) {
+  async function commit(raw: string) {
+    const value = raw.trim()
+    if (value === (user.testEmail ?? '')) return
+    if (value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) {
+      alert('請輸入正確的 Email 格式。')
+      return
+    }
+    await setDoc(
+      doc(db, 'users', user.email),
+      { testEmail: value ? value : deleteField() },
+      { merge: true },
+    )
+  }
+
+  return (
+    <TextInput
+      key={user.testEmail ?? ''}
+      type="email"
+      defaultValue={user.testEmail ?? ''}
+      placeholder={`未設定（寄到 ${user.email}）`}
+      onBlur={(e) => commit(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+      }}
+      className="min-w-56"
+    />
+  )
 }
 
 export default function SettingsPage() {
@@ -37,9 +103,20 @@ export default function SettingsPage() {
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  // 管理員調整過的角色權限；沒有就是預設值。「可發送」徽章要照實際設定顯示
+  const [overrides, setOverrides] = useState<Record<string, unknown> | undefined>()
   const [issues, setIssues] = useState<
     { email: string; list: ReturnType<typeof validateUserDoc> }[]
   >([])
+
+  useEffect(() => {
+    return onSnapshot(
+      doc(db, 'settings', 'permissions'),
+      (snap) => setOverrides(snap.data()?.roles),
+      // 讀不到就沿用預設顯示，真正的判斷仍在 Cloud Functions
+      () => setOverrides(undefined),
+    )
+  }, [])
 
   useEffect(() => {
     return onSnapshot(collection(db, 'users'), (snap) => {
@@ -104,9 +181,21 @@ export default function SettingsPage() {
     await setDoc(doc(db, 'users', u.email), { role }, { merge: true })
   }
 
+  /** 名單頁只是顯示用，真正的判斷在 Cloud Functions。 */
+  function canSendReal(role: string | undefined) {
+    return hasPermission(
+      role,
+      'sendReal',
+      overrides as Parameters<typeof hasPermission>[2],
+    )
+  }
+
   async function toggleActive(u: AppUser) {
     if (isSelf(u) && u.active) {
       alert('不能停用自己的帳號，停用後會立刻登出且無法自行復原。')
+      return
+    }
+    if (u.active && !confirm(`確定要停用 ${u.displayName}（${u.email}）嗎？對方會無法登入。`)) {
       return
     }
     await setDoc(doc(db, 'users', u.email), { active: !u.active }, { merge: true })
@@ -226,14 +315,15 @@ export default function SettingsPage() {
                   ) : (
                     <span className="text-xs text-slate-400">不可發送</span>
                   )}
-                  <button
-                    onClick={() => toggleActive(u)}
-                    disabled={isSelf(u) && u.active}
-                    title={isSelf(u) && u.active ? '不能停用自己的帳號' : undefined}
-                    className="text-xs text-slate-500 underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50"
-                  >
-                    {u.active ? '啟用中' : '已停用'}
-                  </button>
+                  <StatusSwitch
+                    user={u}
+                    locked={isSelf(u) && u.active}
+                    onToggle={() => toggleActive(u)}
+                  />
+                </div>
+                <div className="mt-3">
+                  <div className="mb-1 text-xs text-slate-500">測試信收件信箱</div>
+                  <TestEmailInput user={u} />
                 </div>
               </div>
             ))}
@@ -246,6 +336,7 @@ export default function SettingsPage() {
                 <th className="px-4 py-3 font-medium">名稱</th>
                 <th className="px-4 py-3 font-medium">Email</th>
                 <th className="px-4 py-3 font-medium">角色</th>
+                <th className="px-4 py-3 font-medium">測試信收件信箱</th>
                 <th className="px-4 py-3 font-medium">可發送</th>
                 <th className="px-4 py-3 font-medium">狀態</th>
                 <th className="px-4 py-3 text-right font-medium">操作</th>
@@ -279,6 +370,9 @@ export default function SettingsPage() {
                     </Select>
                   </td>
                   <td className="px-4 py-3">
+                    <TestEmailInput user={u} />
+                  </td>
+                  <td className="px-4 py-3">
                     {canSendReal(u.role) ? (
                       <Badge tone="green">可發送</Badge>
                     ) : (
@@ -286,16 +380,11 @@ export default function SettingsPage() {
                     )}
                   </td>
                   <td className="px-4 py-3">
-                    <button
-                      onClick={() => toggleActive(u)}
-                      disabled={isSelf(u) && u.active}
-                      title={
-                        isSelf(u) && u.active ? '不能停用自己的帳號' : undefined
-                      }
-                      className="text-xs text-slate-500 underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:no-underline disabled:opacity-50"
-                    >
-                      {u.active ? '啟用中' : '已停用'}
-                    </button>
+                    <StatusSwitch
+                      user={u}
+                      locked={isSelf(u) && u.active}
+                      onToggle={() => toggleActive(u)}
+                    />
                   </td>
                   <td className="px-4 py-3 text-right">
                     <button

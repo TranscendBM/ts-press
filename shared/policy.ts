@@ -73,6 +73,49 @@ export function isAllowedPressFilePath(
   return rest.length > 0 && !rest.includes('/')
 }
 
+/** 品牌素材（信件頁首 logo）只能是 branding/ 底下的單層檔案。 */
+export function isAllowedBrandingPath(path: string | undefined): boolean {
+  if (!path || typeof path !== 'string') return false
+  if (path.includes('..') || path.startsWith('/') || path.includes('://')) {
+    return false
+  }
+  if (path.includes('\0') || path.includes('\\')) return false
+  const prefix = 'branding/'
+  if (!path.startsWith(prefix)) return false
+  const rest = path.slice(prefix.length)
+  return rest.length > 0 && !rest.includes('/')
+}
+
+/**
+ * 從 Firebase Storage 的下載網址取出物件路徑。
+ *
+ * 只認 https://firebasestorage.googleapis.com/v0/b/<bucket>/o/<編碼過的路徑>，
+ * 而且 bucket 必須就是本專案的 bucket；其他網站、其他 bucket 一律回傳 null，
+ * 避免後端被拿去讀別人的檔案。
+ */
+export function storagePathFromDownloadUrl(
+  url: string | undefined,
+  bucket: string,
+): string | null {
+  if (!url || typeof url !== 'string' || !bucket) return null
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'https:' || u.hostname !== 'firebasestorage.googleapis.com') {
+    return null
+  }
+  const m = /^\/v0\/b\/([^/]+)\/o\/([^/]+)$/.exec(u.pathname)
+  if (!m || m[1] !== bucket) return null
+  try {
+    return decodeURIComponent(m[2])
+  } catch {
+    return null
+  }
+}
+
 /** 附件路徑驗證，向下相容既有呼叫端。 */
 export function isAllowedAttachmentPath(
   path: string | undefined,
@@ -114,6 +157,22 @@ export function parseEmailList(raw: unknown): string[] {
     }
   }
   return out
+}
+
+/**
+ * 「寄測試信給我」實際寄到哪個信箱。
+ *
+ * 登入帳號不一定是公司信箱（有人用 Gmail 登入），所以管理員可以在
+ * users 文件另外指定 testEmail（公司信箱）。有指定且格式合法就寄到那裡，
+ * 否則維持寄到登入信箱，不會因為欄位髒了就讓測試信寄不出去。
+ */
+export function resolveSelfTestEmail(
+  loginEmail: string,
+  testEmail: unknown,
+): string {
+  if (typeof testEmail !== 'string') return loginEmail
+  const t = testEmail.trim()
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t) ? t : loginEmail
 }
 
 /**

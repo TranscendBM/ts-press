@@ -11,6 +11,7 @@ import {
 import { createAutosaveController, type AutosaveController } from '../lib/autosave'
 import {
   ArrowLeft,
+  Camera,
   Check,
   Code2,
   Copy,
@@ -47,6 +48,7 @@ import {
 } from '../lib/storage'
 import { renderBodyHtml, renderEmailHtml } from '../../shared/emailTemplate'
 import { downloadPdf, downloadWord, downloadWordTemplate } from '../lib/exportDoc'
+import { downloadScreenshot } from '../lib/exportImage'
 import { parseWordDocument, type ParsedWordDocument } from '../lib/wordImport'
 import { saveThenNavigate } from '../lib/saveThenNavigate'
 
@@ -78,6 +80,7 @@ export default function PressEditPage() {
   const [uploading, setUploading] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [templateDownloading, setTemplateDownloading] = useState(false)
+  const [capturing, setCapturing] = useState(false)
   const [error, setError] = useState('')
 
   // round 34 新增：Word 匯入——選檔後先在這個 modal 裡預覽解析結果，
@@ -468,8 +471,13 @@ export default function PressEditPage() {
             <Button
               onClick={async () => {
                 setDownloading(true)
+                setError('')
                 try {
-                  await downloadWord(templateInput, downloadName)
+                  await downloadWord(templateInput, downloadName, press.id)
+                } catch (err) {
+                  setError(
+                    `Word 下載失敗：${err instanceof Error ? err.message : '請稍後再試'}`,
+                  )
                 } finally {
                   setDownloading(false)
                 }
@@ -482,6 +490,26 @@ export default function PressEditPage() {
             <Button onClick={() => downloadPdf(templateInput, downloadName)}>
               <FileDown className="size-4" />
               PDF
+            </Button>
+            <Button
+              onClick={async () => {
+                setCapturing(true)
+                setError('')
+                try {
+                  await downloadScreenshot(templateInput, press.id, downloadName)
+                } catch (err) {
+                  setError(
+                    `截圖失敗：${err instanceof Error ? err.message : '請稍後再試'}`,
+                  )
+                } finally {
+                  setCapturing(false)
+                }
+              }}
+              disabled={capturing}
+              title="把預覽畫面存成 PNG 圖片"
+            >
+              <Camera className="size-4" />
+              {capturing ? '產生中…' : '截圖'}
             </Button>
             <Button
               onClick={() => {
