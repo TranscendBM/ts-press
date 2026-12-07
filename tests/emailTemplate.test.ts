@@ -332,6 +332,61 @@ describe('splitMarkdownBlocks（round 34 新增：pipe table 語法）', () => {
       { type: 'table', rows: [['a'], ['1'], ['2']] },
     ])
   })
+
+  describe('儲存格內的 \\| 跳脫（P1：Word 儲存格內的直線符號不能讓欄位錯位）', () => {
+    const rowsOf = (body: string) => {
+      const [block] = splitMarkdownBlocks(body)
+      if (block?.type !== 'table') throw new Error('不是表格')
+      return block.rows
+    }
+
+    it('\\| 還原成格子內容的一個 |，不當成欄位分隔', () => {
+      expect(rowsOf('| 選項 | 說明 |\n| --- | --- |\n| A \\| B | 二選一 |')).toEqual([
+        ['選項', '說明'],
+        ['A | B', '二選一'],
+      ])
+    })
+
+    it('表頭列的 \\| 也一樣', () => {
+      expect(rowsOf('| a \\| b | c |\n| --- | --- |\n| 1 | 2 |')[0]).toEqual(['a | b', 'c'])
+    })
+
+    it('一格裡有多個 \\|', () => {
+      expect(rowsOf('| a |\n| --- |\n| x \\| y \\| z |')[1]).toEqual(['x | y | z'])
+    })
+
+    it('內容本身就含「反斜線＋直線」：\\\\| 還原成 \\|，而且後面的分隔符仍然有效', () => {
+      expect(rowsOf('| a | b |\n| --- | --- |\n| x \\\\| y | z |')[1]).toEqual(['x \\| y', 'z'])
+    })
+
+    it('沒有結尾分隔符時，行尾的 \\| 是內容而不是分隔', () => {
+      expect(rowsOf('| a | b |\n| --- | --- |\n| 1 | 2\\|')[1]).toEqual(['1', '2|'])
+    })
+
+    it('其他反斜線原樣保留，手打的路徑不受影響', () => {
+      expect(rowsOf('| 路徑 | 說明 |\n| --- | --- |\n| C:\\temp\\file | \\\\server\\share |')[1]).toEqual([
+        'C:\\temp\\file',
+        '\\\\server\\share',
+      ])
+    })
+
+    it('沒有跳脫時行為與以前完全相同：空格保留、沒有結尾分隔符也行', () => {
+      expect(rowsOf('| a | b |\n| --- | --- |\n| 1 | |')[1]).toEqual(['1', ''])
+      expect(rowsOf('| a | b |\n| --- | --- |\n| 1 | 2')[1]).toEqual(['1', '2'])
+      expect(rowsOf('| a |\n| --- |\n|')[1]).toEqual([''])
+    })
+
+    it('跳脫後各列欄數一致，渲染出的 <td> 數量不會多出來', () => {
+      const body = '| 選項 | 說明 |\n| --- | --- |\n| A \\| B | 二選一 |'
+      const html = renderBodyHtml(body)
+      expect(html).toBe(
+        '<table><tr><th>選項</th><th>說明</th></tr><tr><td>A | B</td><td>二選一</td></tr></table>',
+      )
+      const [email] = renderBlocks(body, 'Arial')
+      expect((email.match(/<td/g) ?? []).length).toBe(2)
+      expect((email.match(/<th/g) ?? []).length).toBe(2)
+    })
+  })
 })
 
 describe('renderBlocks／renderBodyHtml／renderEmailHtml：## 標題不需要空白行的語意在下游輸出一致（round 30）', () => {

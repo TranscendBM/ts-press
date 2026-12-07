@@ -18,9 +18,18 @@ export interface ParsedWordDocument {
 
 const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6'])
 
+/**
+ * 儲存格內容轉成 pipe 語法時，內容裡的 `|` 必須跳脫成 `\|`，
+ * 否則會被當成欄位分隔、讓該列欄位錯位。對應的還原在
+ * shared/emailTemplate.ts 的 splitTableRow()。
+ */
+function escapeCell(text: string): string {
+  return text.replace(/\|/g, '\\|')
+}
+
 function cellsOf(row: Element): string[] {
   return Array.from(row.querySelectorAll('td, th')).map((cell) =>
-    (cell.textContent ?? '').replace(/\s+/g, ' ').trim(),
+    escapeCell((cell.textContent ?? '').replace(/\s+/g, ' ').trim()),
   )
 }
 

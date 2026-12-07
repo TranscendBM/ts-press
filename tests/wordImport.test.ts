@@ -5,6 +5,7 @@
 // jsdom 環境跑（其餘測試檔案維持專案預設的 node 環境，不受影響——見
 // vitest.config.ts 開頭的說明）。
 import { describe, expect, it } from 'vitest'
+import { splitMarkdownBlocks } from '../shared/emailTemplate'
 import { parseWordHtml } from '../src/lib/wordImport'
 
 describe('parseWordHtml（round 34 新增：純邏輯的 DOM 節點判斷，直接餵 mammoth 輸出格式的 HTML）', () => {
@@ -34,6 +35,38 @@ describe('parseWordHtml（round 34 新增：純邏輯的 DOM 節點判斷，直�
     const result = parseWordHtml(html)
     expect(result.bodyText).toBe('| 項目 | 數量 |\n| --- | --- |\n| 蘋果 | 10 |')
     expect(result.warnings).toEqual([])
+  })
+
+  it('P1：儲存格內容含 | 時跳脫成 \\|，欄位不會錯位（匯入再解析後欄數與內容都不變）', () => {
+    const html =
+      '<table><tr><th>選項</th><th>說明</th></tr><tr><td>A | B</td><td>二選一</td></tr><tr><td>x||y</td><td>|</td></tr></table>'
+    const { bodyText } = parseWordHtml(html)
+    expect(bodyText).toBe(
+      '| 選項 | 說明 |\n| --- | --- |\n| A \\| B | 二選一 |\n| x\\|\\|y | \\| |',
+    )
+
+    const [block] = splitMarkdownBlocks(bodyText)
+    expect(block).toEqual({
+      type: 'table',
+      rows: [
+        ['選項', '說明'],
+        ['A | B', '二選一'],
+        ['x||y', '|'],
+      ],
+    })
+  })
+
+  it('P1：內容本身含「反斜線＋直線」也能原樣來回', () => {
+    const html = '<table><tr><th>a</th><th>b</th></tr><tr><td>x\\|y</td><td>z</td></tr></table>'
+    const { bodyText } = parseWordHtml(html)
+    const [block] = splitMarkdownBlocks(bodyText)
+    expect(block).toEqual({
+      type: 'table',
+      rows: [
+        ['a', 'b'],
+        ['x\\|y', 'z'],
+      ],
+    })
   })
 
   it('表格用 <th> 當表頭一樣能正確辨識', () => {

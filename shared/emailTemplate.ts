@@ -256,10 +256,42 @@ function isTableRowLine(line: string): boolean {
   return line.trim().startsWith('|')
 }
 
-/** 把一行 pipe table 的原始文字拆成逐格內容（去頭尾 `|`，每格 trim）。 */
+/**
+ * 把一行 pipe table 的原始文字拆成逐格內容（去頭尾 `|`，每格 trim）。
+ *
+ * `\|` 代表「格子內容裡的一個 |」，不是欄位分隔——Word 匯入時儲存格內若有
+ * 直線符號會被轉成 `\|`（見 src/lib/wordImport.ts），這裡還原，欄位才不會
+ * 錯位。只有 `\|` 這個組合有特殊意義，其餘反斜線一律原樣保留，
+ * 所以手打的路徑（例如 C:\temp）不受影響。
+ */
 function splitTableRow(line: string): string[] {
-  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '')
-  return trimmed.split('|').map((cell) => cell.trim())
+  const text = line.trim()
+  const cells: string[] = []
+  let current = ''
+  let endsWithDelimiter = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (ch === '\\' && text[i + 1] === '|') {
+      current += '|'
+      i += 1
+      endsWithDelimiter = false
+    } else if (ch === '|') {
+      cells.push(current)
+      current = ''
+      endsWithDelimiter = true
+    } else {
+      current += ch
+      endsWithDelimiter = false
+    }
+  }
+  cells.push(current)
+  // 行首一定是真正的分隔符（isTableRowLine 保證），所以第一格必為空；
+  // 行尾若也是真正的分隔符，最後一格同樣為空——這兩個空格是分隔符造成的，丟掉。
+  cells.shift()
+  if (endsWithDelimiter) cells.pop()
+  // 只有一個孤立的 `|` 時維持原本的行為：一個空格，而不是零格
+  if (cells.length === 0) return ['']
+  return cells.map((cell) => cell.trim())
 }
 
 export function splitMarkdownBlocks(text: string): MarkdownBlock[] {
