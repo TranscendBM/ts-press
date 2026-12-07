@@ -11,6 +11,7 @@ import {
 import { createAutosaveController, type AutosaveController } from '../lib/autosave'
 import {
   ArrowLeft,
+  Camera,
   Check,
   Code2,
   Copy,
@@ -45,6 +46,7 @@ import {
 } from '../lib/storage'
 import { renderBodyHtml, renderEmailHtml } from '../../shared/emailTemplate'
 import { downloadPdf, downloadWord } from '../lib/exportDoc'
+import { downloadScreenshot } from '../lib/exportImage'
 import { saveThenNavigate } from '../lib/saveThenNavigate'
 
 export default function PressEditPage() {
@@ -74,6 +76,7 @@ export default function PressEditPage() {
   const [copied, setCopied] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [capturing, setCapturing] = useState(false)
   const [error, setError] = useState('')
 
   const heroInput = useRef<HTMLInputElement>(null)
@@ -435,6 +438,26 @@ export default function PressEditPage() {
             <Button onClick={() => downloadPdf(templateInput, downloadName)}>
               <FileDown className="size-4" />
               PDF
+            </Button>
+            <Button
+              onClick={async () => {
+                setCapturing(true)
+                setError('')
+                try {
+                  await downloadScreenshot(templateInput, downloadName)
+                } catch (err) {
+                  setError(
+                    `截圖失敗：${err instanceof Error ? err.message : '請稍後再試'}`,
+                  )
+                } finally {
+                  setCapturing(false)
+                }
+              }}
+              disabled={capturing}
+              title="把預覽畫面存成 PNG 圖片"
+            >
+              <Camera className="size-4" />
+              {capturing ? '產生中…' : '截圖'}
             </Button>
             <Button
               onClick={() => {
