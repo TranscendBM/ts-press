@@ -6,10 +6,73 @@ import {
   evaluateAccess,
   expandInternalCopies,
   isAllowedAttachmentPath,
+  isAllowedBrandingPath,
   isAllowedPressFilePath,
   parseEmailList,
   resolveSelfTestEmail,
+  storagePathFromDownloadUrl,
 } from '../shared/policy'
+
+describe('isAllowedBrandingPath', () => {
+  it('只接受 branding/ 底下的單層檔案', () => {
+    expect(isAllowedBrandingPath('branding/1700000_logo.png')).toBe(true)
+    expect(isAllowedBrandingPath('branding/中文 檔名.png')).toBe(true)
+  })
+
+  it('其他路徑、多層、穿越、空值一律拒絕', () => {
+    for (const p of [
+      undefined,
+      '',
+      'branding/',
+      'branding/sub/x.png',
+      'branding/../press/a/hero/x.png',
+      '/branding/x.png',
+      'press/a/hero/x.png',
+      'brandingx/x.png',
+      'branding/x\\y.png',
+      'branding/x\0y.png',
+      'gs://bucket/branding/x.png',
+    ]) {
+      expect(isAllowedBrandingPath(p), String(p)).toBe(false)
+    }
+  })
+})
+
+describe('storagePathFromDownloadUrl', () => {
+  const bucket = 'ts-press.firebasestorage.app'
+  const url = (b: string, path: string) =>
+    `https://firebasestorage.googleapis.com/v0/b/${b}/o/${encodeURIComponent(path)}?alt=media&token=t`
+
+  it('取出並解碼物件路徑', () => {
+    expect(storagePathFromDownloadUrl(url(bucket, 'branding/1_logo.png'), bucket)).toBe(
+      'branding/1_logo.png',
+    )
+    expect(storagePathFromDownloadUrl(url(bucket, 'branding/中文 檔.png'), bucket)).toBe(
+      'branding/中文 檔.png',
+    )
+  })
+
+  it('別的 bucket、別的網站、http、格式不對一律回 null', () => {
+    const base = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o`
+    for (const u of [
+      url('other-bucket', 'branding/x.png'),
+      'https://www.example.com/logo.png',
+      `http://firebasestorage.googleapis.com/v0/b/${bucket}/o/branding%2Fx.png`,
+      `${base}/`,
+      `${base}/a/b`,
+      `${base}/%E0%A4%A`,
+      'not a url',
+      '',
+      undefined,
+    ]) {
+      expect(storagePathFromDownloadUrl(u, bucket), String(u)).toBeNull()
+    }
+  })
+
+  it('bucket 名稱空白時不接受任何網址', () => {
+    expect(storagePathFromDownloadUrl(url(bucket, 'branding/x.png'), '')).toBeNull()
+  })
+})
 
 describe('resolveSelfTestEmail', () => {
   const login = 'me@gmail.com'

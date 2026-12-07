@@ -444,7 +444,7 @@ export default function PressEditPage() {
                 setCapturing(true)
                 setError('')
                 try {
-                  await downloadScreenshot(templateInput, downloadName)
+                  await downloadScreenshot(templateInput, press.id, downloadName)
                 } catch (err) {
                   setError(
                     `截圖失敗：${err instanceof Error ? err.message : '請稍後再試'}`,

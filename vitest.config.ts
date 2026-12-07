@@ -31,6 +31,10 @@ export default defineConfig({
       'tests/sendSelfTestEmailCallable.test.ts',
       // pressInProgress 唯讀 HTTP 端點，同樣需要 Firestore emulator。
       'tests/pressInProgress.test.ts',
+
+      // readPressImage：截圖用的圖片讀取 callable，需要 Firestore／Storage emulator。
+
+      'tests/readPressImage.test.ts',
     ],
     server: {
       deps: {
