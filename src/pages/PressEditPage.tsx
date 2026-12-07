@@ -424,8 +424,13 @@ export default function PressEditPage() {
             <Button
               onClick={async () => {
                 setDownloading(true)
+                setError('')
                 try {
-                  await downloadWord(templateInput, downloadName)
+                  await downloadWord(templateInput, downloadName, press.id)
+                } catch (err) {
+                  setError(
+                    `Word 下載失敗：${err instanceof Error ? err.message : '請稍後再試'}`,
+                  )
                 } finally {
                   setDownloading(false)
                 }
