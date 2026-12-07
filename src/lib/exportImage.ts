@@ -21,6 +21,14 @@ const IMAGE_TIMEOUT_MS = 15000
 /** 瀏覽器 canvas 單邊上限約 16384～32767px，保守取 16000。 */
 const MAX_CANVAS_SIDE = 16000
 
+class HttpStatusError extends Error {
+  status: number
+  constructor(status: number) {
+    super(String(status))
+    this.status = status
+  }
+}
+
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -38,12 +46,30 @@ async function inlineImages(doc: Document): Promise<void> {
   await Promise.all(
     imgs.map(async (img) => {
       const url = img.src // 屬性值已還原 &amp; 等跳脫
+      // 頁首 logo 的 alt 是 TRANSCEND，其餘是內文主圖
+      const label = img.alt === 'TRANSCEND' ? '頁首 logo' : '主圖'
+      let host = ''
+      try {
+        host = new URL(url).hostname
+      } catch {
+        /* 網址不合法時 fetch 會自己失敗 */
+      }
       try {
         const res = await fetch(url, { signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS) })
-        if (!res.ok) throw new Error(String(res.status))
+        if (!res.ok) throw new HttpStatusError(res.status)
         img.setAttribute('src', await blobToDataUrl(await res.blob()))
-      } catch {
-        throw new Error('圖片載入失敗，請確認網路連線後再試一次')
+      } catch (err) {
+        const where = host ? `（${host}）` : ''
+        if (err instanceof HttpStatusError) {
+          throw new Error(`${label}載入失敗${where}：伺服器回應 ${err.status}`)
+        }
+        if (err instanceof DOMException && err.name === 'TimeoutError') {
+          throw new Error(`${label}載入逾時${where}，請確認網路連線後再試一次`)
+        }
+        // fetch 被瀏覽器擋下（最常見是來源網站不允許跨網站讀取圖片）
+        throw new Error(
+          `${label}無法讀取${where}：該網站不允許跨網站讀取圖片，請改用「上傳」把圖片存到系統內`,
+        )
       }
     }),
   )
