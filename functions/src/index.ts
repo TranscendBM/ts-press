@@ -41,7 +41,9 @@ import {
   evaluateAccess,
   expandInternalCopies,
   isAllowedAttachmentPath,
+  isAllowedBrandingPath,
   isAllowedPressFilePath,
+  storagePathFromDownloadUrl,
   parseEmailList,
   resolveSelfTestEmail,
   type AppRole,
@@ -4066,4 +4068,84 @@ export async function pressInProgressHandler(req: Request, res: Response) {
 export const pressInProgress = onRequest(
   { secrets: [PRESS_API_KEY], timeoutSeconds: 30, memory: '256MiB' },
   pressInProgressHandler,
+)
+
+/**
+ * 讀取新聞稿的主圖或信件頁首 logo，給前端的「截圖」功能用。
+ *
+ * 為什麼需要後端：瀏覽器的程式不能直接讀 Storage 圖片（bucket 沒有 CORS 設定），
+ * 截圖卻必須把圖片內嵌進畫面才畫得出來，所以改由後端用 Admin SDK 讀取再回傳。
+ *
+ * 安全設計：
+ * - 路徑完全由後端從 Firestore 決定（新聞稿的 heroImage.path、settings/email 的
+ *   logoUrl），request 裡只有「哪一篇、哪個語言、主圖或 logo」，沒有任何路徑或網址，
+ *   所以無法用它讀取 bucket 裡的其他檔案。
+ * - 取出的路徑仍要通過 isAllowedPressFilePath／isAllowedBrandingPath，
+ *   就算 Firestore 文件被竄改也讀不到範圍之外的檔案。
+ * - 只回傳常見的點陣圖格式，且大小有上限（回傳值要裝得進 callable 的 10MB 上限）。
+ * - 需要「檢視新聞稿」權限；唯讀，不寫入任何資料。
+ */
+const PRESS_IMAGE_MAX_BYTES = 6 * 1024 * 1024
+const PRESS_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+
+export async function readPressImageHandler(
+  request: CallableRequest<{ pressReleaseId?: string; lang?: string; kind?: string }>,
+) {
+  await requirePermission(request.auth, 'viewPress')
+
+  const { pressReleaseId, lang, kind } = request.data ?? {}
+  if (kind !== 'hero' && kind !== 'logo') {
+    throw new HttpsError('invalid-argument', '圖片種類不正確。')
+  }
+
+  const bucket = getStorage().bucket()
+  let path: string | null | undefined
+
+  if (kind === 'hero') {
+    if (
+      !pressReleaseId ||
+      typeof pressReleaseId !== 'string' ||
+      pressReleaseId.includes('/') ||
+      !(LANGUAGES as readonly string[]).includes(lang ?? '')
+    ) {
+      throw new HttpsError('invalid-argument', '新聞稿或語言不正確。')
+    }
+    const snap = await db.collection('pressReleases').doc(pressReleaseId).get()
+    const versions = snap.data()?.versions as
+      | Record<string, { heroImage?: { path?: string } } | undefined>
+      | undefined
+    path = versions?.[lang as string]?.heroImage?.path
+    if (!isAllowedPressFilePath(path, pressReleaseId, 'hero')) {
+      throw new HttpsError('not-found', '這個版本沒有主圖。')
+    }
+  } else {
+    const logoUrl = (await db.doc('settings/email').get()).data()?.logoUrl
+    path = storagePathFromDownloadUrl(logoUrl, bucket.name)
+    if (!isAllowedBrandingPath(path ?? undefined)) {
+      throw new HttpsError('failed-precondition', '頁首 logo 不是存放在系統內的圖片。')
+    }
+  }
+
+  const file = bucket.file(path as string)
+  let metadata: { size?: string | number; contentType?: string }
+  try {
+    ;[metadata] = await file.getMetadata()
+  } catch {
+    throw new HttpsError('not-found', '找不到圖片檔案。')
+  }
+  const contentType = String(metadata.contentType ?? '')
+  if (!PRESS_IMAGE_TYPES.includes(contentType)) {
+    throw new HttpsError('failed-precondition', '圖片格式不支援截圖。')
+  }
+  if (Number(metadata.size ?? 0) > PRESS_IMAGE_MAX_BYTES) {
+    throw new HttpsError('failed-precondition', '圖片超過 6MB，無法截圖。')
+  }
+
+  const [data] = await file.download()
+  return { contentType, data: data.toString('base64') }
+}
+
+export const readPressImage = onCall<{ pressReleaseId?: string; lang?: string; kind?: string }>(
+  { timeoutSeconds: 30, memory: '512MiB' },
+  readPressImageHandler,
 )
