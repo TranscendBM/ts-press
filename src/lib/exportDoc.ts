@@ -28,6 +28,12 @@ import {
   scaleToWidth,
   type ImageInfo,
 } from '../../shared/imageSize'
+import {
+  base64ToArrayBuffer,
+  describeReadImageError,
+  isStorageImageHost,
+  readPressImage,
+} from './storageImage'
 
 /**
  * 新聞稿的下載功能。
@@ -162,7 +168,42 @@ function textParagraph(text: string, opts: { spacing?: number } = {}) {
   })
 }
 
-export async function downloadWord(input: TemplateInput, filename: string) {
+/**
+ * 載入內文主圖。存在 Storage 的圖片瀏覽器不能直接 fetch（bucket 沒有 CORS 設定，
+ * 以前這裡抓不到就默默略過，Word 裡就少了主圖），改由後端讀取。
+ * 主圖確實存在卻讀不到時要明確報錯，不能輸出缺圖的 Word 讓使用者以為完整。
+ */
+async function loadHeroImage(
+  input: TemplateInput,
+  pressReleaseId: string,
+): Promise<LoadedImage | null> {
+  const url = input.heroImageUrl
+  if (!url) return null
+
+  let host = ''
+  try {
+    host = new URL(url).hostname
+  } catch {
+    /* 網址不合法就走一般載入，失敗會回 null */
+  }
+  if (!isStorageImageHost(host)) return loadImage(url)
+
+  try {
+    const { data } = await readPressImage(pressReleaseId, input.language, 'hero')
+    const buffer = base64ToArrayBuffer(data)
+    const info = readImageInfo(buffer)
+    if (!info) throw new Error('圖片格式無法辨識')
+    return { data: buffer, info }
+  } catch (err) {
+    throw new Error(describeReadImageError('主圖', err))
+  }
+}
+
+export async function downloadWord(
+  input: TemplateInput,
+  filename: string,
+  pressReleaseId: string,
+) {
   const children: Paragraph[] = []
 
   // 標題。主旨可含手動斷行（使用者在輸入框按 Enter），每段一個 TextRun，
@@ -212,7 +253,7 @@ export async function downloadWord(input: TemplateInput, filename: string) {
   // 重刻一份會漂移的規則。
   const blocks = splitMarkdownBlocks(input.bodyText)
 
-  const image = input.heroImageUrl ? await loadImage(input.heroImageUrl) : null
+  const image = await loadHeroImage(input, pressReleaseId)
 
   blocks.forEach((block, idx) => {
     if (block.type === 'heading') {

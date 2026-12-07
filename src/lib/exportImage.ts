@@ -1,7 +1,10 @@
 import { renderEmailHtml, type TemplateInput } from '../../shared/emailTemplate'
-import { httpsCallable } from 'firebase/functions'
-import { functions } from './firebase'
 import { saveBlob } from './exportDoc'
+import {
+  describeReadImageError,
+  isStorageImageHost,
+  readPressImage,
+} from './storageImage'
 
 interface ScreenshotContext {
   pressReleaseId: string
@@ -47,29 +50,16 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   })
 }
 
-const readPressImage = httpsCallable<
-  { pressReleaseId: string; lang: string; kind: 'hero' | 'logo' },
-  { contentType: string; data: string }
->(functions, 'readPressImage')
-
 /**
  * Storage 的圖片瀏覽器不能直接讀（bucket 沒有 CORS 設定），
- * 改請後端用 Admin SDK 讀取。路徑由後端依新聞稿與設定決定，這裡只說「哪一張」。
+ * 改請後端用 Admin SDK 讀取，見 storageImage.ts。
  */
 async function fetchStorageImageViaBackend(
   ctx: ScreenshotContext,
   kind: 'hero' | 'logo',
 ): Promise<string> {
-  const res = await readPressImage({
-    pressReleaseId: ctx.pressReleaseId,
-    lang: ctx.lang,
-    kind,
-  })
-  return `data:${res.data.contentType};base64,${res.data.data}`
-}
-
-function isStorageUrl(host: string): boolean {
-  return host === 'firebasestorage.googleapis.com'
+  const res = await readPressImage(ctx.pressReleaseId, ctx.lang, kind)
+  return `data:${res.contentType};base64,${res.data}`
 }
 
 /** 把文件裡所有 http(s) 圖片換成 data URL。任何一張失敗就丟錯，不輸出缺圖的截圖。 */
@@ -89,7 +79,7 @@ async function inlineImages(doc: Document, ctx: ScreenshotContext): Promise<void
         /* 網址不合法時 fetch 會自己失敗 */
       }
       try {
-        if (isStorageUrl(host)) {
+        if (isStorageImageHost(host)) {
           img.setAttribute(
             'src',
             await fetchStorageImageViaBackend(
@@ -107,13 +97,7 @@ async function inlineImages(doc: Document, ctx: ScreenshotContext): Promise<void
         // 後端回的錯誤（Firebase callable）訊息本身就是給使用者看的中文說明
         const backendCode = (err as { code?: string })?.code
         if (typeof backendCode === 'string' && backendCode.startsWith('functions/')) {
-          const detail = (err as { message?: string }).message
-          throw new Error(
-            backendCode === 'functions/permission-denied' ||
-              backendCode === 'functions/unauthenticated'
-              ? `${label}無法讀取：你的帳號沒有權限，請重新登入後再試`
-              : `${label}無法讀取：${detail || '後端讀取失敗'}`,
-          )
+          throw new Error(describeReadImageError(label, err))
         }
         if (err instanceof HttpStatusError) {
           throw new Error(`${label}載入失敗${where}：伺服器回應 ${err.status}`)
